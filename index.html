@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D-installatiemodel – voorbeeldwoning</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.184.0/build/three.module.js",
+    "three/addons/controls/OrbitControls.js": "https://unpkg.com/three@0.184.0/examples/jsm/controls/OrbitControls.js"
+  },
+  "integrity": {
+    "https://unpkg.com/three@0.184.0/build/three.module.js": "sha384-8FCZ1eVO6it4+pbec2aDtnTrwjWXZLJRC+MAGCIPDgsYnUrl/E0A2YlF8ioMKI/J",
+    "https://unpkg.com/three@0.184.0/build/three.core.js": "sha384-dw2ooPewaEIrAgl6oFDBmmBWCE9oW9LxRGcfwZ0hLvEprzo202wXl7vCYHRlSnOT",
+    "https://unpkg.com/three@0.184.0/examples/jsm/controls/OrbitControls.js": "sha384-4rziNxOBZKQ69i+w+f89KJ55TCYquwchVbByQwmaOeIOXdOU2PLDn3kOfXHwIJC9"
+  }
+}
+</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #F4F7FA; font-family: Inter, system-ui, sans-serif; overflow: hidden; }
+  #scene { position: fixed; inset: 0; touch-action: none; }
+  #scene canvas { display: block; outline: none; }
+  .hint { position: fixed; left: 16px; bottom: 16px; font-size: 13px; color: #33414F; background: rgba(255,255,255,.9);
+          border: 1px solid #DDE6EE; border-radius: 999px; padding: 8px 14px; pointer-events: none; }
+  .knop { position: fixed; right: 16px; bottom: 16px; font: 600 14px Inter, system-ui, sans-serif; color: #0F2A44; background: #FFFFFF;
+          border: 1px solid #C9D5E1; border-radius: 10px; padding: 0 16px; min-height: 44px; cursor: pointer; }
+  .knop:hover { background: #EEF3F8; }
+  #laden { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #4B5A69; font-size: 15px; }
+</style>
+</head>
+<body>
+<div id="scene" aria-label="3D-model van de installaties in een woning; sleep om te draaien, scroll of knijp om te zoomen" role="img"></div>
+<div id="laden">3D-model laden…</div>
+<p class="hint" id="hint">Sleep om te draaien · scroll om te zoomen · rechts slepen om te verschuiven</p>
+<button class="knop" id="reset" type="button">Beginstand</button>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const MODEL = new URL('model.bin', location.href).href;
+const el = document.getElementById('scene');
+if (matchMedia('(pointer: coarse)').matches) document.getElementById('hint').textContent = 'Sleep om te draaien · knijp om te zoomen · twee vingers om te verschuiven';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+el.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 500);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.autoRotate = true; controls.autoRotateSpeed = 0.8;
+controls.addEventListener('start', () => { controls.autoRotate = false; });
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd8dee6, 1.1));
+const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(6, 10, 7); scene.add(key);
+const fill = new THREE.DirectionalLight(0xf2f6ff, 0.6); fill.position.set(-6, 4, -5); scene.add(fill);
+
+function fit() { const w = el.clientWidth || 1, h = el.clientHeight || 1; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+new ResizeObserver(fit).observe(el); fit();
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+
+async function laad() {
+  // model.bin (gzip); waar binaire bestanden niet geserveerd worden: model.b64.txt (dezelfde bytes, base64)
+  let r = await fetch(MODEL), gz;
+  if (r.ok) gz = await r.arrayBuffer();
+  else { r = await fetch(new URL('model.b64.txt', location.href)); if (!r.ok) throw new Error('model niet gevonden (' + r.status + ')');
+    const t = atob((await r.text()).trim()), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); gz = u.buffer; }
+  const buf = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const dv = new DataView(buf); if (dv.getUint32(0, true) !== 0x4d424b32) throw new Error('onbekend modelformaat');
+  const kl = dv.getUint32(4, true), kop = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, kl))), base = 8 + kl;
+  const S = kop.schaal / 65535, [mx, my, mz] = kop.min, groep = new THREE.Group();
+  for (const d of kop.delen) {
+    const nv = d.nv, ni = d.ni, pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), idx = new Uint32Array(ni);
+    const dP = new Uint16Array(buf, base + d.p, nv * 3), dN = new Int8Array(buf, base + d.n, nv * 3), dI = new Int32Array(buf, base + d.i, ni);
+    const m0 = [mx, my, mz];
+    for (let a = 0; a < 3; a++) { let acc = 0; const o = a * nv; for (let i = 0; i < nv; i++) { acc = (acc + dP[o + i]) & 0xffff; pos[3 * i + a] = m0[a] + acc * S; nor[3 * i + a] = dN[o + i] / 127; } }
+    let acc = 0; for (let i = 0; i < ni; i++) { acc += dI[i]; idx[i] = acc; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+    const mat = new THREE.MeshStandardMaterial({ color: d.kleur, roughness: 0.55, metalness: 0.05, transparent: !!d.transparent, opacity: d.opacity ?? 1, depthWrite: !d.transparent, side: THREE.DoubleSide });
+    groep.add(new THREE.Mesh(g, mat));
+  }
+  scene.add(groep);
+  const box = new THREE.Box3().setFromObject(groep), sph = box.getBoundingSphere(new THREE.Sphere());
+  const dist = sph.radius / Math.tan(camera.fov * Math.PI / 360) * 0.8, dir = new THREE.Vector3(1, 0.55, 1.25).normalize();
+  const start = { pos: sph.center.clone().add(dir.multiplyScalar(dist)), doel: sph.center.clone() };
+  const zet = () => { camera.position.copy(start.pos); controls.target.copy(start.doel); controls.update(); };
+  controls.minDistance = sph.radius * 0.15; controls.maxDistance = sph.radius * 5;
+  camera.near = dist / 200; camera.far = dist * 20; camera.updateProjectionMatrix(); zet();
+  document.getElementById('reset').addEventListener('click', () => { zet(); controls.autoRotate = true; });
+  document.getElementById('laden').remove();
+  window.__klaar = kop.delen.length;
+}
+laad().catch(e => { document.getElementById('laden').textContent = 'Het 3D-model kon niet geladen worden.'; console.error(e); });
+</script>
+</body>
+</html>
